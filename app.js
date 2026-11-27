@@ -78,7 +78,7 @@
   // ───────── Pantallas ─────────
   try { const n = localStorage.getItem('checador_num'); if (n) $('num').value = n; } catch (e) {}
   const err = m => { $('error').textContent = m || ''; };
-  const ver = id => { ['paso1', 'paso2', 'paso3', 'semana', 'correccion'].forEach(p => $(p).classList.toggle('oculto', p !== id)); err(''); };
+  const ver = id => { ['paso1', 'paso2', 'paso3', 'semana', 'correccion', 'acuerdo'].forEach(p => $(p).classList.toggle('oculto', p !== id)); err(''); };
   const ocupado = (btn, si) => {
     if (si) { btn.disabled = true; btn.dataset.t = btn.textContent; btn.textContent = 'Un momento…'; }
     else { btn.textContent = btn.dataset.t || btn.textContent; btn.disabled = false; }
@@ -260,23 +260,71 @@
   const hm = min => (min == null || min === '') ? '—' : Math.floor(min / 60) + ':' + String(Math.round(min % 60)).padStart(2, '0');
   const diaCorto = f => new Date(f + 'T12:00:00').toLocaleDateString('es-MX', { weekday: 'short', day: 'numeric', month: 'short' });
 
-  // Primero las correcciones de RH (cambian el resumen) y después la semana.
+  // Orden: acuerdos (definen cómo se miden las horas) → correcciones de RH (cambian registros) → resumen semanal.
+  const cargarPendientes = async () => {
+    const cred = { num: st.num, pin: st.pin };
+    st.acus = await api('acuerdosPendientes', cred, 30000) || [];
+    st.corrs = st.acus.length ? [] : (await api('correccionesPendientes', cred, 30000) || []);
+    st.semana = st.acus.length || st.corrs.length ? null : await api('semanaPendiente', cred, 30000);
+  };
+  const hayPendiente = () => st.acus.length || st.corrs.length || st.semana;
+  const mostrarSiguiente = () => {
+    if (st.acus.length) mostrarAcuerdo(st.acus[0]);
+    else if (st.corrs.length) mostrarCorreccion(st.corrs[0]);
+    else if (st.semana) mostrarSemana(st.semana);
+  };
   const buscarSemana = async () => {
     if (!st.pin) return;
     try {
-      const corrs = await api('correccionesPendientes', { num: st.num, pin: st.pin }, 30000);
-      const s = corrs && corrs.length ? null : await api('semanaPendiente', { num: st.num, pin: st.pin }, 30000);
-      if ((!corrs || !corrs.length) && !s) return;
-      if ($('paso3').classList.contains('oculto')) return;
-      st.corrs = corrs || []; st.semana = s;
+      await cargarPendientes();
+      if (!hayPendiente() || $('paso3').classList.contains('oculto')) return;
       clearTimeout(timer); // no se reinicia solo mientras tenga algo por revisar
-      $('btnSemana').textContent = st.corrs.length
-        ? (st.corrs.length > 1 ? 'Revisar correcciones de RH (' + st.corrs.length + ')' : 'Revisar corrección de RH')
-        : (s.pendientes > 1 ? 'Revisar mis semanas (' + s.pendientes + ')' : 'Revisar mi semana');
+      $('btnSemana').textContent = st.acus.length ? 'Revisar mi acuerdo de jornada'
+        : st.corrs.length ? (st.corrs.length > 1 ? 'Revisar correcciones de RH (' + st.corrs.length + ')' : 'Revisar corrección de RH')
+        : (st.semana.pendientes > 1 ? 'Revisar mis semanas (' + st.semana.pendientes + ')' : 'Revisar mi semana');
       $('btnSemana').classList.remove('oculto');
       $('btnListo').className = 'sec';
     } catch (e) { /* si falla, se le pedirá en su siguiente registro */ }
   };
+  // Después de cada respuesta: lo siguiente pendiente, o la pantalla de "gracias".
+  const despuesDeResponder = async (titulo) => {
+    try { await cargarPendientes(); } catch (e) { st.acus = []; st.corrs = []; st.semana = null; }
+    if (hayPendiente()) { mostrarSiguiente(); return; }
+    $('okTipo').textContent = titulo;
+    $('okHora').textContent = ''; $('okFlag').classList.add('oculto');
+    $('okSitio').textContent = 'Gracias. Quedó registrado con fecha y hora.';
+    $('btnSemana').classList.add('oculto'); $('btnListo').className = 'primario';
+    ver('paso3');
+    timer = setTimeout(reiniciar, 10000);
+  };
+
+  const mostrarAcuerdo = a => {
+    $('acuSub').textContent = 'Vigente desde el ' + diaCorto(a.vigente) + ' · propuesto por RH';
+    $('acuDias').textContent = a.diasTexto;
+    $('acuHorario').textContent = a.entrada + ' a ' + a.salida + (a.descansoMin ? ' · descanso ' + a.descansoMin + ' min' : '');
+    $('acuTipo').textContent = { DIURNA: 'Diurna', NOCTURNA: 'Nocturna', MIXTA: 'Mixta' }[a.tipo] + ' · ' + a.horasDia + ' h al día';
+    $('acuSemana').textContent = a.horasSemana + ' h';
+    $('acuNotas').textContent = a.notas; $('acuNotasBox').classList.toggle('oculto', !a.notas);
+    $('acuRechazo').classList.add('oculto'); $('acuTxt').value = ''; $('btnAcuRechazo').classList.remove('oculto');
+    ver('acuerdo');
+    window.scrollTo(0, 0);
+  };
+  const responderAcu = async (respuesta, btn) => {
+    ocupado(btn, true);
+    try {
+      await api('responderAcuerdo', { num: st.num, pin: st.pin, id: st.acus[0].id, respuesta, comentario: $('acuTxt').value }, 30000);
+      await despuesDeResponder(respuesta === 'ACEPTA' ? 'Acuerdo aceptado' : 'Respuesta enviada a RH');
+    } catch (e) {
+      err(e instanceof SinRed ? 'Sin conexión. Inténtalo cuando tengas señal.' : e.message);
+    } finally { ocupado(btn, false); }
+  };
+  $('btnAcuAcepto').addEventListener('click', () => responderAcu('ACEPTA', $('btnAcuAcepto')));
+  $('btnAcuRechazo').addEventListener('click', () => { $('acuRechazo').classList.remove('oculto'); $('btnAcuRechazo').classList.add('oculto'); $('acuTxt').focus(); });
+  $('btnAcuEnviar').addEventListener('click', () => {
+    if ($('acuTxt').value.trim().length < 5) { err('Escribe por qué no estás de acuerdo.'); return; }
+    responderAcu('RECHAZA', $('btnAcuEnviar'));
+  });
+  $('btnAcuLuego').addEventListener('click', reiniciar);
 
   const tipoTxt = t => t === 'ENTRADA' ? 'Entrada' : 'Salida';
   const valTxt = v => v ? tipoTxt(v.tipo) + ' · ' + diaCorto(v.fecha) + ' · ' + String(v.hora).slice(0, 5) : 'No había registro';
@@ -295,16 +343,7 @@
     ocupado(btn, true);
     try {
       await api('responderCorreccion', { num: st.num, pin: st.pin, id: c.id, respuesta, comentario: $('corTxt').value }, 30000);
-      st.corrs.shift();
-      if (st.corrs.length) { mostrarCorreccion(st.corrs[0]); return; }
-      const s = await api('semanaPendiente', { num: st.num, pin: st.pin }, 30000).catch(() => null);
-      if (s) { st.semana = s; mostrarSemana(s); return; }
-      $('okTipo').textContent = 'Respuesta enviada a RH';
-      $('okHora').textContent = ''; $('okFlag').classList.add('oculto');
-      $('okSitio').textContent = 'Gracias. Quedó registrado con fecha y hora.';
-      $('btnSemana').classList.add('oculto'); $('btnListo').className = 'primario';
-      ver('paso3');
-      timer = setTimeout(reiniciar, 10000);
+      await despuesDeResponder(respuesta === 'ACEPTA' ? 'Corrección aceptada' : 'Respuesta enviada a RH');
     } catch (e) {
       err(e instanceof SinRed ? 'Sin conexión. Inténtalo cuando tengas señal.' : e.message);
     } finally { ocupado(btn, false); }
@@ -343,25 +382,13 @@
     try {
       await api('responderSemana', { num: st.num, pin: st.pin, semana: s.semana, hash: s.hash, respuesta,
         comentario: $('objTxt').value, ua: navigator.userAgent }, 30000);
-      st.semana = null;
-      // ¿Hay otra semana pendiente?
-      const otra = await api('semanaPendiente', { num: st.num, pin: st.pin }, 30000).catch(() => null);
-      if (otra) { st.semana = otra; mostrarSemana(otra); return; }
-      $('okTipo').textContent = respuesta === 'ACEPTA' ? 'Resumen aceptado' : 'Objeción enviada a RH';
-      $('okHora').textContent = ''; $('okFlag').classList.add('oculto');
-      $('okSitio').textContent = 'Gracias. Quedó registrado con fecha y hora.';
-      $('btnSemana').classList.add('oculto'); $('btnListo').className = 'primario';
-      ver('paso3');
-      timer = setTimeout(reiniciar, 10000);
+      await despuesDeResponder(respuesta === 'ACEPTA' ? 'Resumen aceptado' : 'Objeción enviada a RH');
     } catch (e) {
       err(e instanceof SinRed ? 'Sin conexión. Inténtalo cuando tengas señal.' : e.message);
     } finally { ocupado(btn, false); }
   };
 
-  $('btnSemana').addEventListener('click', () => {
-    if (st.corrs && st.corrs.length) mostrarCorreccion(st.corrs[0]);
-    else if (st.semana) mostrarSemana(st.semana);
-  });
+  $('btnSemana').addEventListener('click', mostrarSiguiente);
   $('btnAcepto').addEventListener('click', () => responder('ACEPTA', $('btnAcepto')));
   $('btnObjeto').addEventListener('click', () => { $('objecion').classList.remove('oculto'); $('btnObjeto').classList.add('oculto'); $('objTxt').focus(); });
   $('btnEnviarObj').addEventListener('click', () => {

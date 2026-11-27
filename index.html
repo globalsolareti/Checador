@@ -81,6 +81,7 @@
   .cor-cmp dt { font-size:12px; color:var(--muted); }
   .cor-cmp dd { margin:4px 0 0; font-size:17px; font-weight:700; font-variant-numeric:tabular-nums; }
   .cor-motivo { margin:14px 0 0; }
+  .cor-cmp.acu div + div { border-color:var(--line); }
   textarea { width:100%; font:inherit; font-size:16px; padding:12px 14px; border:1.5px solid var(--line); border-radius:10px; background:transparent; color:var(--ink); resize:vertical; }
   textarea:focus { outline:3px solid var(--accent); outline-offset:2px; }
   .instalar { margin-top:20px; font-size:14px; color:var(--muted); }
@@ -139,6 +140,27 @@
     <p id="okFlag" class="flag oculto"></p>
     <button id="btnSemana" class="primario oculto">Revisar mi semana</button>
     <button id="btnListo" class="primario">Listo</button>
+  </section>
+
+  <section id="acuerdo" class="oculto" aria-labelledby="acuTitulo">
+    <h2 id="acuTitulo">Tu acuerdo de jornada</h2>
+    <p class="sem-sub" id="acuSub"></p>
+    <dl class="cor-cmp acu">
+      <div><dt>Días de trabajo</dt><dd id="acuDias"></dd></div>
+      <div><dt>Horario</dt><dd id="acuHorario"></dd></div>
+      <div><dt>Jornada</dt><dd id="acuTipo"></dd></div>
+      <div><dt>Horas por semana</dt><dd id="acuSemana"></dd></div>
+    </dl>
+    <p class="cor-motivo" id="acuNotasBox"><strong>Notas:</strong> <span id="acuNotas"></span></p>
+    <p class="sem-nota">Con este acuerdo se medirán tus horas extra. Solo cuenta si lo aceptas.</p>
+    <button id="btnAcuAcepto" class="primario">Acepto el acuerdo</button>
+    <button id="btnAcuRechazo" class="sec">No estoy de acuerdo</button>
+    <div id="acuRechazo" class="oculto">
+      <label for="acuTxt">¿Por qué no estás de acuerdo?</label>
+      <textarea id="acuTxt" rows="3" maxlength="400"></textarea>
+      <button id="btnAcuEnviar" class="primario">Enviar a RH</button>
+    </div>
+    <button id="btnAcuLuego" class="sec">Revisar después</button>
   </section>
 
   <section id="correccion" class="oculto" aria-labelledby="corTitulo">
