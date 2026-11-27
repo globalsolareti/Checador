@@ -63,6 +63,20 @@
   .cola ul { margin:8px 0 0; padding-left:18px; color:var(--accent); }
   .cola button { min-height:40px; font-size:15px; margin-top:10px; }
   .nota { color:var(--muted); font-size:13px; margin-top:24px; }
+  .sem-sub { color:var(--muted); margin:-8px 0 14px; }
+  .sem-tabla { overflow-x:auto; }
+  .sem-tabla table { width:100%; border-collapse:collapse; font-size:15px; font-variant-numeric:tabular-nums; }
+  .sem-tabla th, .sem-tabla td { text-align:left; padding:8px 6px; border-bottom:1px solid var(--line); }
+  .sem-tabla th { font-size:12px; color:var(--muted); text-transform:uppercase; letter-spacing:.04em; }
+  .sem-tabla .n { text-align:right; }
+  .sem-tabla .obs { display:block; font-size:12px; color:var(--warn); }
+  .sem-tot { display:grid; grid-template-columns:repeat(3, 1fr); gap:8px; margin:16px 0 0; }
+  .sem-tot div { border:1.5px solid var(--line); border-radius:10px; padding:10px; }
+  .sem-tot dt { font-size:12px; color:var(--muted); }
+  .sem-tot dd { margin:2px 0 0; font-size:20px; font-weight:700; font-variant-numeric:tabular-nums; }
+  .sem-nota { font-size:14px; color:var(--muted); margin:16px 0 0; }
+  textarea { width:100%; font:inherit; font-size:16px; padding:12px 14px; border:1.5px solid var(--line); border-radius:10px; background:transparent; color:var(--ink); resize:vertical; }
+  textarea:focus { outline:3px solid var(--accent); outline-offset:2px; }
   .instalar { margin-top:20px; font-size:14px; color:var(--muted); }
 </style>
 </head>
@@ -117,7 +131,33 @@
     <div class="hora-big" id="okHora"></div>
     <p id="okSitio"></p>
     <p id="okFlag" class="flag oculto"></p>
+    <button id="btnSemana" class="primario oculto">Revisar mi semana</button>
     <button id="btnListo" class="primario">Listo</button>
+  </section>
+
+  <section id="semana" class="oculto" aria-labelledby="semTitulo">
+    <h2 id="semTitulo">Revisa tu semana</h2>
+    <p class="sem-sub" id="semSub"></p>
+    <div class="sem-tabla">
+      <table>
+        <thead><tr><th>Día</th><th>Entrada</th><th>Salida</th><th class="n">Horas</th></tr></thead>
+        <tbody id="semDias"></tbody>
+      </table>
+    </div>
+    <dl class="sem-tot">
+      <div><dt>Ordinarias</dt><dd id="semOrd"></dd></div>
+      <div><dt>Extra al doble</dt><dd id="semDoble"></dd></div>
+      <div><dt>Extra al triple</dt><dd id="semTriple"></dd></div>
+    </dl>
+    <p class="sem-nota">Si estás de acuerdo con tus horas, acéptalo. Si algo está mal, escribe qué y RH lo revisará.</p>
+    <button id="btnAcepto" class="primario">Acepto mi resumen</button>
+    <button id="btnObjeto" class="sec">Algo está mal</button>
+    <div id="objecion" class="oculto">
+      <label for="objTxt">¿Qué está mal?</label>
+      <textarea id="objTxt" rows="3" maxlength="500" placeholder="Ej.: el martes salí a las 19:00, no a las 17:00"></textarea>
+      <button id="btnEnviarObj" class="primario">Enviar a RH</button>
+    </div>
+    <button id="btnLuego" class="sec">Revisar después</button>
   </section>
 
   <p id="error" class="error" role="alert"></p>

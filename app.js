@@ -78,7 +78,7 @@
   // ───────── Pantallas ─────────
   try { const n = localStorage.getItem('checador_num'); if (n) $('num').value = n; } catch (e) {}
   const err = m => { $('error').textContent = m || ''; };
-  const ver = id => { ['paso1', 'paso2', 'paso3'].forEach(p => $(p).classList.toggle('oculto', p !== id)); err(''); };
+  const ver = id => { ['paso1', 'paso2', 'paso3', 'semana'].forEach(p => $(p).classList.toggle('oculto', p !== id)); err(''); };
   const ocupado = (btn, si) => {
     if (si) { btn.disabled = true; btn.dataset.t = btn.textContent; btn.textContent = 'Un momento…'; }
     else { btn.textContent = btn.dataset.t || btn.textContent; btn.disabled = false; }
@@ -135,6 +135,7 @@
     st = {};
     $('pin').value = ''; $('foto').value = ''; $('acepto').checked = false;
     $('preview').hidden = true; $('fotoTxt').textContent = 'Tomar selfie'; $('fotoLbl').classList.remove('lista');
+    $('btnSemana').classList.add('oculto'); $('btnListo').className = 'primario';
     ver('paso1');
   };
 
@@ -239,6 +240,7 @@
         perfiles.set(st.num, { ultTipo: r.tipo, ultIso: r.iso, aviso: true });
         mostrarListo(r, false);
         sincronizar();
+        buscarSemana();
       } catch (e) {
         // Si la señal se cae a medio envío, se guarda con el MISMO id: si el servidor sí lo había recibido, lo descarta como duplicado.
         if (e instanceof SinRed) await encolar(base, st.siguiente);
@@ -253,6 +255,73 @@
   });
   $('btnCancel').addEventListener('click', reiniciar);
   $('btnListo').addEventListener('click', reiniciar);
+
+  // ───────── Aceptación semanal ─────────
+  const hm = min => (min == null || min === '') ? '—' : Math.floor(min / 60) + ':' + String(Math.round(min % 60)).padStart(2, '0');
+  const diaCorto = f => new Date(f + 'T12:00:00').toLocaleDateString('es-MX', { weekday: 'short', day: 'numeric', month: 'short' });
+
+  const buscarSemana = async () => {
+    if (!st.pin) return;
+    try {
+      const s = await api('semanaPendiente', { num: st.num, pin: st.pin }, 30000);
+      if (!s || $('paso3').classList.contains('oculto')) return;
+      st.semana = s;
+      clearTimeout(timer); // no se reinicia solo mientras tenga algo por revisar
+      $('btnSemana').textContent = s.pendientes > 1 ? 'Revisar mis semanas (' + s.pendientes + ')' : 'Revisar mi semana';
+      $('btnSemana').classList.remove('oculto');
+      $('btnListo').className = 'sec';
+    } catch (e) { /* si falla, se le pedirá en su siguiente registro */ }
+  };
+
+  const mostrarSemana = s => {
+    $('semSub').textContent = 'Del ' + diaCorto(s.semana) + ' al ' + diaCorto(s.hasta) +
+      (s.cambio ? ' · RH hizo cambios desde tu última revisión' : '');
+    $('semDias').replaceChildren(...s.dias.map(d => {
+      const tr = document.createElement('tr');
+      const celda = (txt, cls) => { const td = document.createElement('td'); if (cls) td.className = cls; td.textContent = txt; return td; };
+      const c1 = celda(diaCorto(d.fecha));
+      if (d.obs) { const o = document.createElement('span'); o.className = 'obs'; o.textContent = d.obs; c1.append(o); }
+      tr.append(c1, celda(d.entrada || '—'), celda(d.salida || '—'), celda(d.minutos ? hm(d.minutos) : '—', 'n'));
+      return tr;
+    }));
+    $('semOrd').textContent = hm(s.minOrdinarios);
+    $('semDoble').textContent = hm(s.minExtra100);
+    $('semTriple').textContent = hm(s.minExtra200);
+    $('objecion').classList.add('oculto'); $('objTxt').value = '';
+    $('btnObjeto').classList.remove('oculto');
+    ver('semana');
+    window.scrollTo(0, 0);
+  };
+
+  const responder = async (respuesta, btn) => {
+    const s = st.semana;
+    ocupado(btn, true);
+    try {
+      await api('responderSemana', { num: st.num, pin: st.pin, semana: s.semana, hash: s.hash, respuesta,
+        comentario: $('objTxt').value, ua: navigator.userAgent }, 30000);
+      st.semana = null;
+      // ¿Hay otra semana pendiente?
+      const otra = await api('semanaPendiente', { num: st.num, pin: st.pin }, 30000).catch(() => null);
+      if (otra) { st.semana = otra; mostrarSemana(otra); return; }
+      $('okTipo').textContent = respuesta === 'ACEPTA' ? 'Resumen aceptado' : 'Objeción enviada a RH';
+      $('okHora').textContent = ''; $('okFlag').classList.add('oculto');
+      $('okSitio').textContent = 'Gracias. Quedó registrado con fecha y hora.';
+      $('btnSemana').classList.add('oculto'); $('btnListo').className = 'primario';
+      ver('paso3');
+      timer = setTimeout(reiniciar, 10000);
+    } catch (e) {
+      err(e instanceof SinRed ? 'Sin conexión. Inténtalo cuando tengas señal.' : e.message);
+    } finally { ocupado(btn, false); }
+  };
+
+  $('btnSemana').addEventListener('click', () => { if (st.semana) mostrarSemana(st.semana); });
+  $('btnAcepto').addEventListener('click', () => responder('ACEPTA', $('btnAcepto')));
+  $('btnObjeto').addEventListener('click', () => { $('objecion').classList.remove('oculto'); $('btnObjeto').classList.add('oculto'); $('objTxt').focus(); });
+  $('btnEnviarObj').addEventListener('click', () => {
+    if ($('objTxt').value.trim().length < 5) { err('Escribe qué está mal en tu resumen.'); return; }
+    responder('OBJETA', $('btnEnviarObj'));
+  });
+  $('btnLuego').addEventListener('click', reiniciar);
 
   // ───────── Envío de la cola ─────────
   const pintarCola = async () => {

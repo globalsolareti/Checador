@@ -1,6 +1,6 @@
 // Service worker: guarda la app en el celular para que abra sin señal.
 // Al cambiar cualquier archivo de la app, sube VERSION para que los celulares descarguen la nueva.
-const VERSION = 'checador-v2';
+const VERSION = 'checador-v3';
 const ARCHIVOS = ['./', './index.html', './app.js', './config.js', './manifest.webmanifest',
   './icon-192.png', './icon-512.png', './icon-maskable-512.png', './apple-touch-icon.png'];
 
