@@ -209,7 +209,9 @@
     $('paso3').classList.toggle('off', offline);
     $('okTipo').textContent = (r.tipo === 'ENTRADA' ? 'Entrada' : 'Salida') + (offline ? ' guardada sin conexión' : ' registrada');
     $('okHora').textContent = r.hora;
-    $('okSitio').textContent = offline ? st.nombre + ' · se enviará cuando haya señal' : r.nombre + ' · ' + r.sitio + ' · ' + r.fecha;
+    $('okSitio').textContent = offline
+      ? st.nombre + ' · Abre la app cuando tengas señal para enviarlo. Con la app cerrada no se envía.'
+      : r.nombre + ' · ' + r.sitio + ' · ' + r.fecha;
     const flag = $('okFlag');
     const fuera = !offline && !r.dentro;
     flag.classList.toggle('oculto', !fuera);
@@ -259,7 +261,8 @@
     $('cola').classList.toggle('oculto', !l.length);
     if (!l.length) return;
     const conError = l.filter(x => x.error);
-    $('colaTxt').textContent = l.length === 1 ? '1 registro por enviar.' : l.length + ' registros por enviar.';
+    $('colaTxt').textContent = (l.length === 1 ? '1 registro por enviar.' : l.length + ' registros por enviar.') +
+      (navigator.onLine ? '' : ' Se enviarán cuando abras la app con señal.');
     $('colaErr').replaceChildren(...conError.map(x => {
       const li = document.createElement('li');
       li.textContent = '#' + x.num + ' ' + x.tipo + ' ' + new Date(x.tsDispositivo).toLocaleString('es-MX') + ': ' + x.error;
