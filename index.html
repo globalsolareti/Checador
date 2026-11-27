@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Checador</title>
+<meta name="description" content="Registro de entrada y salida con selfie y ubicación.">
+<meta name="theme-color" content="#14161a">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png" type="image/png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Checador">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<style>
+  :root { --bg:#ffffff; --ink:#14161a; --muted:#5d636e; --line:#dde0e5; --accent:#ff4a1c; --ok:#0a7d4f; --warn:#b45309; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#111318; --ink:#f2f3f5; --muted:#a2a8b3; --line:#2c3038; --ok:#3ccf8e; --warn:#f59e0b; } }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width:440px; margin:0 auto; padding:calc(16px + env(safe-area-inset-top)) 20px calc(40px + env(safe-area-inset-bottom)); }
+  header { padding:8px 0 20px; border-bottom:1px solid var(--line); margin-bottom:20px; }
+  .reloj { font-size:56px; font-weight:700; letter-spacing:-1px; line-height:1; font-variant-numeric:tabular-nums; }
+  .fecha { color:var(--muted); margin-top:6px; text-transform:capitalize; }
+  .red { display:flex; align-items:center; gap:8px; margin-top:12px; font-size:14px; color:var(--muted); }
+  .red .punto { width:9px; height:9px; border-radius:50%; background:var(--ok); flex:none; }
+  .red.sin .punto { background:var(--warn); } .red.sin { color:var(--warn); font-weight:600; }
+  h1, h2 { font-size:22px; margin:0 0 16px; }
+  label { display:block; font-weight:600; margin:14px 0 6px; }
+  input[type=text], input[type=password], input[inputmode] { width:100%; font-size:20px; padding:12px 14px; border:1.5px solid var(--line); border-radius:10px; background:transparent; color:var(--ink); letter-spacing:1px; }
+  input:focus, button:focus-visible, .foto:focus-within { outline:3px solid var(--accent); outline-offset:2px; }
+  button { width:100%; min-height:52px; font:600 18px/1 inherit; border-radius:10px; border:0; margin-top:18px; cursor:pointer; }
+  .primario { background:var(--ink); color:var(--bg); }
+  .primario:disabled { opacity:.35; cursor:not-allowed; }
+  .sec { background:transparent; color:var(--muted); border:1.5px solid var(--line); margin-top:10px; }
+  .oculto { display:none !important; }
+  .hola { font-size:18px; margin:0; }
+  .tipo { font-size:28px; font-weight:800; margin:4px 0 18px; }
+  .tipo span { color:var(--accent); }
+  .modo-off { padding:12px 14px; border:1.5px solid var(--warn); border-radius:10px; font-size:14px; margin-bottom:14px; }
+  .modo-off strong { color:var(--warn); }
+  .selector { display:flex; gap:8px; margin-top:10px; }
+  .selector button { margin:0; min-height:44px; font-size:16px; background:transparent; color:var(--ink); border:1.5px solid var(--line); }
+  .selector button[aria-pressed=true] { background:var(--ink); color:var(--bg); border-color:var(--ink); }
+  .estado { display:flex; align-items:center; gap:10px; padding:12px 14px; border:1.5px solid var(--line); border-radius:10px; font-size:15px; }
+  .punto { width:10px; height:10px; border-radius:50%; background:var(--muted); flex:none; }
+  .estado.ok .punto { background:var(--ok); } .estado.mal .punto { background:var(--accent); }
+  .estado.mal { cursor:pointer; }
+  .foto { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:8px; margin-top:12px; min-height:220px; border:2px dashed var(--line); border-radius:14px; cursor:pointer; overflow:hidden; font-weight:600; color:var(--muted); }
+  .foto img { width:100%; max-height:320px; object-fit:cover; display:block; }
+  .foto.lista { border-style:solid; padding-bottom:10px; }
+  .aviso { margin-top:16px; padding:14px; border-radius:10px; background:color-mix(in srgb, var(--line) 45%, transparent); font-size:14px; }
+  .aviso p { margin:0 0 10px; }
+  .check { display:flex; gap:10px; align-items:flex-start; font-weight:600; margin:0; }
+  .check input { width:22px; height:22px; flex:none; margin-top:1px; }
+  .listo { text-align:center; }
+  .listo svg { width:84px; height:84px; color:var(--ok); }
+  .listo.off svg { color:var(--warn); }
+  .hora-big { font-size:48px; font-weight:800; margin:4px 0; font-variant-numeric:tabular-nums; }
+  .flag { color:var(--warn); font-weight:600; }
+  .error { color:var(--accent); font-weight:600; min-height:24px; margin-top:16px; }
+  .cola { margin-top:20px; padding:12px 14px; border:1.5px solid var(--line); border-radius:10px; font-size:14px; }
+  .cola ul { margin:8px 0 0; padding-left:18px; color:var(--accent); }
+  .cola button { min-height:40px; font-size:15px; margin-top:10px; }
+  .nota { color:var(--muted); font-size:13px; margin-top:24px; }
+  .instalar { margin-top:20px; font-size:14px; color:var(--muted); }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div class="reloj" id="reloj">--:--</div>
+    <div class="fecha" id="fecha"></div>
+    <div class="red" id="red" role="status"><span class="punto"></span><span id="redTxt">Con conexión</span></div>
+  </header>
+
+  <section id="paso1">
+    <h1>Registro de jornada</h1>
+    <label for="num">Número de empleado</label>
+    <input id="num" inputmode="numeric" autocomplete="username">
+    <label for="pin">PIN</label>
+    <input id="pin" type="password" inputmode="numeric" autocomplete="current-password">
+    <button id="btnCont" class="primario">Continuar</button>
+  </section>
+
+  <section id="paso2" class="oculto">
+    <p class="hola">Hola, <strong id="nombre"></strong></p>
+    <div id="modoOff" class="modo-off oculto">
+      <strong>Sin conexión.</strong> Tu registro se guarda en este celular con su hora y se envía solo cuando haya señal. RH verá que fue sin conexión.
+      <div class="selector" role="group" aria-label="Tipo de registro">
+        <button id="selEnt" type="button" aria-pressed="true">Entrada</button>
+        <button id="selSal" type="button" aria-pressed="false">Salida</button>
+      </div>
+    </div>
+    <p class="tipo">Vas a registrar tu <span id="tipoTxt">ENTRADA</span></p>
+
+    <div class="estado" id="gps"><span class="punto"></span><span id="gpsTxt">Obteniendo ubicación…</span></div>
+
+    <label class="foto" id="fotoLbl" for="foto">
+      <img id="preview" alt="Vista previa de tu selfie" hidden>
+      <span id="fotoTxt">Tomar selfie</span>
+    </label>
+    <input id="foto" type="file" accept="image/*" capture="user" hidden>
+
+    <div class="aviso oculto" id="aviso">
+      <p><strong>Aviso de privacidad (resumen).</strong> Para cumplir con el registro electrónico de jornada que exige la Ley Federal del Trabajo, la empresa registra la hora, tu ubicación al momento de checar y una fotografía como evidencia. Estos datos solo se usan para el control de asistencia y se resguardan con acceso restringido. Consulta el aviso completo con Recursos Humanos.</p>
+      <label class="check"><input type="checkbox" id="acepto"> He leído y acepto el aviso de privacidad.</label>
+    </div>
+
+    <button id="btnReg" class="primario" disabled>Registrar entrada</button>
+    <button id="btnCancel" class="sec">Cancelar</button>
+  </section>
+
+  <section id="paso3" class="oculto listo">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M7.5 12.5l3 3 6-6.5"/></svg>
+    <h2 id="okTipo">Entrada registrada</h2>
+    <div class="hora-big" id="okHora"></div>
+    <p id="okSitio"></p>
+    <p id="okFlag" class="flag oculto"></p>
+    <button id="btnListo" class="primario">Listo</button>
+  </section>
+
+  <p id="error" class="error" role="alert"></p>
+
+  <div id="cola" class="cola oculto" role="status">
+    <span id="colaTxt"></span>
+    <ul id="colaErr"></ul>
+    <button id="btnSync" class="sec">Enviar ahora</button>
+  </div>
+
+  <p id="instalar" class="instalar oculto"></p>
+  <button id="btnInstalar" class="sec oculto">Instalar la app en este celular</button>
+  <p class="nota">Con señal, la hora oficial es la del servidor. Sin señal se usa la hora del celular y el registro queda marcado.</p>
+</main>
+<script src="config.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

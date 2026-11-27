@@ -1,0 +1,317 @@
+// Checador — app instalable. Habla con Apps Script por doPost y guarda una cola en IndexedDB cuando no hay señal.
+(() => {
+  const API = window.CHECADOR.API;
+  const MAX_TURNO_H = window.CHECADOR.HORAS_MAX_TURNO || 16;
+  const $ = id => document.getElementById(id);
+  let st = {};
+  let timer = null;
+
+  // ───────── Reloj y estado de red ─────────
+  const tick = () => {
+    const d = new Date();
+    $('reloj').textContent = d.toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' });
+    $('fecha').textContent = d.toLocaleDateString('es-MX', { weekday: 'long', day: 'numeric', month: 'long' });
+  };
+  tick(); setInterval(tick, 10000);
+  const pintarRed = () => {
+    const on = navigator.onLine;
+    $('red').classList.toggle('sin', !on);
+    $('redTxt').textContent = on ? 'Con conexión' : 'Sin conexión: puedes registrar igual';
+  };
+  pintarRed();
+
+  // ───────── IndexedDB: cola de registros por enviar ─────────
+  let dbP = null;
+  const db = () => dbP || (dbP = new Promise((ok, mal) => {
+    const r = indexedDB.open('checador', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('cola', { keyPath: 'id' });
+    r.onsuccess = () => ok(r.result);
+    r.onerror = () => mal(r.error);
+  }));
+  const tx = (modo, fn) => db().then(d => new Promise((ok, mal) => {
+    const t = d.transaction('cola', modo);
+    const req = fn(t.objectStore('cola'));
+    t.oncomplete = () => ok(req && req.result);
+    t.onerror = () => mal(t.error);
+  }));
+  const cola = {
+    todos: () => tx('readonly', s => s.getAll()),
+    poner: reg => tx('readwrite', s => s.put(reg)),
+    quitar: id => tx('readwrite', s => s.delete(id))
+  };
+
+  // ───────── Perfiles locales (para entrar sin señal; nunca guardan el PIN) ─────────
+  const perfiles = {
+    leer: () => { try { return JSON.parse(localStorage.getItem('chk_perfiles') || '{}'); } catch (e) { return {}; } },
+    get: num => perfiles.leer()[num] || null,
+    set: (num, datos) => {
+      const t = perfiles.leer();
+      t[num] = Object.assign(t[num] || {}, datos);
+      try { localStorage.setItem('chk_perfiles', JSON.stringify(t)); } catch (e) {}
+    }
+  };
+  const hex = buf => Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');
+  const verificadorPin = async (pin, sal) => {
+    const k = await crypto.subtle.importKey('raw', new TextEncoder().encode(pin), 'PBKDF2', false, ['deriveBits']);
+    return hex(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: new TextEncoder().encode(sal), iterations: 150000 }, k, 256));
+  };
+  const uuid = () => (crypto.randomUUID ? crypto.randomUUID()
+    : ([1e7] + -1e3 + -4e3 + -8e3 + -1e11).replace(/[018]/g, c => (c ^ crypto.getRandomValues(new Uint8Array(1))[0] & 15 >> c / 4).toString(16)));
+
+  // ───────── Servidor ─────────
+  class SinRed extends Error {}
+  const api = async (accion, datos, ms = 40000) => {
+    if (!navigator.onLine) throw new SinRed('sin red');
+    const ctl = new AbortController();
+    const t = setTimeout(() => ctl.abort(), ms);
+    let res;
+    try {
+      res = await fetch(API, { method: 'POST', redirect: 'follow', signal: ctl.signal,
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(Object.assign({ accion }, datos)) });
+    } catch (e) { throw new SinRed('sin red'); } finally { clearTimeout(t); }
+    let j;
+    try { j = await res.json(); } catch (e) { throw new SinRed('respuesta inválida'); }
+    if (!j.ok) { const e = new Error(j.error || 'Error del servidor.'); e.codigo = j.codigo || ''; throw e; }
+    return j.data;
+  };
+
+  // ───────── Pantallas ─────────
+  try { const n = localStorage.getItem('checador_num'); if (n) $('num').value = n; } catch (e) {}
+  const err = m => { $('error').textContent = m || ''; };
+  const ver = id => { ['paso1', 'paso2', 'paso3'].forEach(p => $(p).classList.toggle('oculto', p !== id)); err(''); };
+  const ocupado = (btn, si) => {
+    if (si) { btn.disabled = true; btn.dataset.t = btn.textContent; btn.textContent = 'Un momento…'; }
+    else { btn.textContent = btn.dataset.t || btn.textContent; btn.disabled = false; }
+  };
+
+  const validar = () => {
+    const avisoOk = $('aviso').classList.contains('oculto') || $('acepto').checked;
+    if (!$('paso2').classList.contains('oculto')) $('btnReg').disabled = !(st.foto && st.lat != null && avisoOk);
+  };
+  const ponerTipo = tipo => {
+    st.siguiente = tipo;
+    $('tipoTxt').textContent = tipo;
+    $('btnReg').textContent = tipo === 'ENTRADA' ? 'Registrar entrada' : 'Registrar salida';
+    $('selEnt').setAttribute('aria-pressed', String(tipo === 'ENTRADA'));
+    $('selSal').setAttribute('aria-pressed', String(tipo === 'SALIDA'));
+  };
+  const sugerirTipo = p => {
+    if (p && p.ultTipo === 'ENTRADA' && p.ultIso && (Date.now() - new Date(p.ultIso)) / 36e5 < MAX_TURNO_H) return 'SALIDA';
+    return 'ENTRADA';
+  };
+
+  const pedirGPS = () => {
+    const box = $('gps');
+    box.className = 'estado'; $('gpsTxt').textContent = 'Obteniendo ubicación…';
+    if (!navigator.geolocation) { box.className = 'estado mal'; $('gpsTxt').textContent = 'Este navegador no permite ubicación.'; return; }
+    navigator.geolocation.getCurrentPosition(p => {
+      st.lat = p.coords.latitude; st.lng = p.coords.longitude; st.acc = p.coords.accuracy;
+      box.className = 'estado ok';
+      $('gpsTxt').textContent = 'Ubicación lista (±' + Math.round(st.acc) + ' m)';
+      validar();
+    }, () => {
+      box.className = 'estado mal';
+      $('gpsTxt').textContent = 'Activa la ubicación y permite el acceso. Toca aquí para reintentar.';
+    }, { enableHighAccuracy: true, timeout: 30000, maximumAge: 0 });
+  };
+
+  const reducir = file => new Promise((ok, mal) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      const max = 720, k = Math.min(1, max / Math.max(img.width, img.height));
+      const c = document.createElement('canvas');
+      c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      ok(c.toDataURL('image/jpeg', 0.72));
+    };
+    img.onerror = () => mal(new Error('No se pudo leer la foto.'));
+    img.src = url;
+  });
+
+  const reiniciar = () => {
+    clearTimeout(timer);
+    st = {};
+    $('pin').value = ''; $('foto').value = ''; $('acepto').checked = false;
+    $('preview').hidden = true; $('fotoTxt').textContent = 'Tomar selfie'; $('fotoLbl').classList.remove('lista');
+    ver('paso1');
+  };
+
+  const irPaso2 = () => {
+    $('nombre').textContent = st.nombre;
+    $('modoOff').classList.toggle('oculto', st.modo !== 'offline');
+    ponerTipo(st.siguiente);
+    $('aviso').classList.toggle('oculto', !!st.avisoAceptado);
+    ver('paso2');
+    validar();
+    pedirGPS();
+  };
+
+  // ───────── Paso 1: número + PIN ─────────
+  const intentosLocales = num => {
+    try { const x = JSON.parse(localStorage.getItem('chk_int_' + num) || '{"n":0,"t":0}'); return Date.now() - x.t > 9e5 ? { n: 0, t: 0 } : x; }
+    catch (e) { return { n: 0, t: 0 }; }
+  };
+  $('btnCont').addEventListener('click', async () => {
+    const num = $('num').value.trim(), pin = $('pin').value.trim();
+    if (!num || !pin) { err('Escribe tu número de empleado y tu PIN.'); return; }
+    ocupado($('btnCont'), true);
+    try {
+      const r = await api('buscarEmpleado', { num, pin }, 25000);
+      const sal = uuid();
+      perfiles.set(r.num, { nombre: r.nombre, token: r.tokenOffline, ultTipo: r.ultTipo, ultIso: r.ultIso,
+        aviso: !!r.avisoAceptado, sal, verif: await verificadorPin(pin, sal) });
+      st = { modo: 'linea', num: r.num, pin, nombre: r.nombre, siguiente: r.siguiente, avisoAceptado: r.avisoAceptado };
+      irPaso2();
+    } catch (e) {
+      if (!(e instanceof SinRed)) { err(e.message); return; }
+      // Sin señal: se valida el PIN contra el verificador guardado en este celular.
+      const p = perfiles.get(num);
+      if (!p || !p.token || !p.verif) {
+        err('No hay señal. Para registrar sin conexión debes haber entrado al menos una vez con señal en este celular.');
+        return;
+      }
+      const ints = intentosLocales(num);
+      if (ints.n >= 5) { err('Demasiados intentos. Espera 15 minutos.'); return; }
+      if (await verificadorPin(pin, p.sal) !== p.verif) {
+        try { localStorage.setItem('chk_int_' + num, JSON.stringify({ n: ints.n + 1, t: Date.now() })); } catch (x) {}
+        err('Número de empleado o PIN incorrecto.');
+        return;
+      }
+      try { localStorage.removeItem('chk_int_' + num); } catch (x) {}
+      st = { modo: 'offline', num, nombre: p.nombre, token: p.token, siguiente: sugerirTipo(p), avisoAceptado: p.aviso };
+      irPaso2();
+    } finally {
+      ocupado($('btnCont'), false);
+    }
+  });
+  $('pin').addEventListener('keydown', e => { if (e.key === 'Enter') $('btnCont').click(); });
+  $('selEnt').addEventListener('click', () => ponerTipo('ENTRADA'));
+  $('selSal').addEventListener('click', () => ponerTipo('SALIDA'));
+
+  // ───────── Paso 2: GPS + selfie + registrar ─────────
+  $('gps').addEventListener('click', () => { if ($('gps').classList.contains('mal')) pedirGPS(); });
+  $('acepto').addEventListener('change', validar);
+  $('foto').addEventListener('change', e => {
+    const f = e.target.files && e.target.files[0];
+    if (!f) return;
+    reducir(f).then(d => {
+      st.foto = d;
+      $('preview').src = d; $('preview').hidden = false;
+      $('fotoTxt').textContent = 'Repetir selfie'; $('fotoLbl').classList.add('lista');
+      validar();
+    }).catch(x => err(x.message));
+  });
+
+  const mostrarListo = (r, offline) => {
+    try { localStorage.setItem('checador_num', st.num); } catch (e) {}
+    $('paso3').classList.toggle('off', offline);
+    $('okTipo').textContent = (r.tipo === 'ENTRADA' ? 'Entrada' : 'Salida') + (offline ? ' guardada sin conexión' : ' registrada');
+    $('okHora').textContent = r.hora;
+    $('okSitio').textContent = offline ? st.nombre + ' · se enviará cuando haya señal' : r.nombre + ' · ' + r.sitio + ' · ' + r.fecha;
+    const flag = $('okFlag');
+    const fuera = !offline && !r.dentro;
+    flag.classList.toggle('oculto', !fuera);
+    flag.textContent = fuera ? 'Registrado fuera del sitio (a ' + r.distancia + ' m). RH lo revisará.' : '';
+    ver('paso3');
+    timer = setTimeout(reiniciar, 15000);
+  };
+
+  const encolar = async (base, tipo) => {
+    const p = perfiles.get(st.num) || {};
+    const ahora = new Date();
+    await cola.poner(Object.assign({}, base, { num: st.num, token: st.token || p.token, tipo, tsDispositivo: ahora.toISOString(), error: '' }));
+    perfiles.set(st.num, { ultTipo: tipo, ultIso: ahora.toISOString(), aviso: p.aviso || !!base.aceptaAviso });
+    pintarCola();
+    mostrarListo({ tipo, hora: ahora.toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }) }, true);
+  };
+
+  $('btnReg').addEventListener('click', async () => {
+    const base = { id: uuid(), lat: st.lat, lng: st.lng, acc: st.acc, foto: st.foto, ua: navigator.userAgent, aceptaAviso: $('acepto').checked };
+    ocupado($('btnReg'), true);
+    try {
+      if (st.modo === 'offline') { await encolar(base, st.siguiente); return; }
+      try {
+        const r = await api('registrar', Object.assign({ num: st.num, pin: st.pin, tipoEsperado: st.siguiente }, base));
+        perfiles.set(st.num, { ultTipo: r.tipo, ultIso: r.iso, aviso: true });
+        mostrarListo(r, false);
+        sincronizar();
+      } catch (e) {
+        // Si la señal se cae a medio envío, se guarda con el MISMO id: si el servidor sí lo había recibido, lo descarta como duplicado.
+        if (e instanceof SinRed) await encolar(base, st.siguiente);
+        else err(e.message);
+      }
+    } catch (e) {
+      err('No se pudo guardar en el celular: ' + e.message);
+    } finally {
+      ocupado($('btnReg'), false);
+      validar();
+    }
+  });
+  $('btnCancel').addEventListener('click', reiniciar);
+  $('btnListo').addEventListener('click', reiniciar);
+
+  // ───────── Envío de la cola ─────────
+  const pintarCola = async () => {
+    let l = [];
+    try { l = await cola.todos(); } catch (e) {}
+    $('cola').classList.toggle('oculto', !l.length);
+    if (!l.length) return;
+    const conError = l.filter(x => x.error);
+    $('colaTxt').textContent = l.length === 1 ? '1 registro por enviar.' : l.length + ' registros por enviar.';
+    $('colaErr').replaceChildren(...conError.map(x => {
+      const li = document.createElement('li');
+      li.textContent = '#' + x.num + ' ' + x.tipo + ' ' + new Date(x.tsDispositivo).toLocaleString('es-MX') + ': ' + x.error;
+      return li;
+    }));
+  };
+
+  let enviando = false;
+  const sincronizar = async (manual) => {
+    if (enviando || !navigator.onLine) return;
+    enviando = true;
+    try {
+      const l = (await cola.todos()).sort((a, b) => a.tsDispositivo < b.tsDispositivo ? -1 : 1);
+      for (const x of l) {
+        if (x.error && !manual) continue; // los rechazados solo se reintentan a mano
+        try {
+          await api('registrarOffline', x);
+          await cola.quitar(x.id);
+        } catch (e) {
+          if (e instanceof SinRed) break;
+          if (e.codigo === 'OCUPADO') continue;
+          x.error = e.message;
+          await cola.poner(x);
+        }
+      }
+    } catch (e) { /* se reintenta en el siguiente ciclo */ }
+    enviando = false;
+    pintarCola();
+  };
+  $('btnSync').addEventListener('click', () => { if (!navigator.onLine) { err('Sigue sin haber señal.'); return; } sincronizar(true); });
+  window.addEventListener('online', () => { pintarRed(); sincronizar(); });
+  window.addEventListener('offline', pintarRed);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') sincronizar(); });
+  setInterval(sincronizar, 60000);
+  pintarCola().then(() => sincronizar());
+
+  // ───────── Instalación ─────────
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+  const instalada = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+  let promptInstalar = null;
+  window.addEventListener('beforeinstallprompt', e => {
+    e.preventDefault(); promptInstalar = e;
+    if (!instalada) $('btnInstalar').classList.remove('oculto');
+  });
+  $('btnInstalar').addEventListener('click', async () => {
+    if (!promptInstalar) return;
+    promptInstalar.prompt();
+    await promptInstalar.userChoice;
+    promptInstalar = null; $('btnInstalar').classList.add('oculto');
+  });
+  if (!instalada && /iphone|ipad|ipod/i.test(navigator.userAgent)) {
+    $('instalar').textContent = 'Para instalarla en iPhone: abre esta página en Safari, toca Compartir y luego "Agregar a inicio".';
+    $('instalar').classList.remove('oculto');
+  }
+})();
