@@ -78,7 +78,7 @@
   // ───────── Pantallas ─────────
   try { const n = localStorage.getItem('checador_num'); if (n) $('num').value = n; } catch (e) {}
   const err = m => { $('error').textContent = m || ''; };
-  const ver = id => { ['paso1', 'paso2', 'paso3', 'semana'].forEach(p => $(p).classList.toggle('oculto', p !== id)); err(''); };
+  const ver = id => { ['paso1', 'paso2', 'paso3', 'semana', 'correccion'].forEach(p => $(p).classList.toggle('oculto', p !== id)); err(''); };
   const ocupado = (btn, si) => {
     if (si) { btn.disabled = true; btn.dataset.t = btn.textContent; btn.textContent = 'Un momento…'; }
     else { btn.textContent = btn.dataset.t || btn.textContent; btn.disabled = false; }
@@ -260,18 +260,62 @@
   const hm = min => (min == null || min === '') ? '—' : Math.floor(min / 60) + ':' + String(Math.round(min % 60)).padStart(2, '0');
   const diaCorto = f => new Date(f + 'T12:00:00').toLocaleDateString('es-MX', { weekday: 'short', day: 'numeric', month: 'short' });
 
+  // Primero las correcciones de RH (cambian el resumen) y después la semana.
   const buscarSemana = async () => {
     if (!st.pin) return;
     try {
-      const s = await api('semanaPendiente', { num: st.num, pin: st.pin }, 30000);
-      if (!s || $('paso3').classList.contains('oculto')) return;
-      st.semana = s;
+      const corrs = await api('correccionesPendientes', { num: st.num, pin: st.pin }, 30000);
+      const s = corrs && corrs.length ? null : await api('semanaPendiente', { num: st.num, pin: st.pin }, 30000);
+      if ((!corrs || !corrs.length) && !s) return;
+      if ($('paso3').classList.contains('oculto')) return;
+      st.corrs = corrs || []; st.semana = s;
       clearTimeout(timer); // no se reinicia solo mientras tenga algo por revisar
-      $('btnSemana').textContent = s.pendientes > 1 ? 'Revisar mis semanas (' + s.pendientes + ')' : 'Revisar mi semana';
+      $('btnSemana').textContent = st.corrs.length
+        ? (st.corrs.length > 1 ? 'Revisar correcciones de RH (' + st.corrs.length + ')' : 'Revisar corrección de RH')
+        : (s.pendientes > 1 ? 'Revisar mis semanas (' + s.pendientes + ')' : 'Revisar mi semana');
       $('btnSemana').classList.remove('oculto');
       $('btnListo').className = 'sec';
     } catch (e) { /* si falla, se le pedirá en su siguiente registro */ }
   };
+
+  const tipoTxt = t => t === 'ENTRADA' ? 'Entrada' : 'Salida';
+  const valTxt = v => v ? tipoTxt(v.tipo) + ' · ' + diaCorto(v.fecha) + ' · ' + String(v.hora).slice(0, 5) : 'No había registro';
+  const mostrarCorreccion = c => {
+    $('corSub').textContent = { MODIFICAR: 'Cambiar un registro', ANULAR: 'Anular un registro', AGREGAR: 'Agregar un registro que faltó' }[c.accion] +
+      (st.corrs.length > 1 ? ' · ' + st.corrs.length + ' por revisar' : '');
+    $('corAntes').textContent = valTxt(c.antes);
+    $('corNuevo').textContent = c.accion === 'ANULAR' ? 'Sin efecto (se anula)' : valTxt(c.nuevo);
+    $('corMotivo').textContent = c.motivo;
+    $('corRechazo').classList.add('oculto'); $('corTxt').value = ''; $('btnCorRechazo').classList.remove('oculto');
+    ver('correccion');
+    window.scrollTo(0, 0);
+  };
+  const responderCorr = async (respuesta, btn) => {
+    const c = st.corrs[0];
+    ocupado(btn, true);
+    try {
+      await api('responderCorreccion', { num: st.num, pin: st.pin, id: c.id, respuesta, comentario: $('corTxt').value }, 30000);
+      st.corrs.shift();
+      if (st.corrs.length) { mostrarCorreccion(st.corrs[0]); return; }
+      const s = await api('semanaPendiente', { num: st.num, pin: st.pin }, 30000).catch(() => null);
+      if (s) { st.semana = s; mostrarSemana(s); return; }
+      $('okTipo').textContent = 'Respuesta enviada a RH';
+      $('okHora').textContent = ''; $('okFlag').classList.add('oculto');
+      $('okSitio').textContent = 'Gracias. Quedó registrado con fecha y hora.';
+      $('btnSemana').classList.add('oculto'); $('btnListo').className = 'primario';
+      ver('paso3');
+      timer = setTimeout(reiniciar, 10000);
+    } catch (e) {
+      err(e instanceof SinRed ? 'Sin conexión. Inténtalo cuando tengas señal.' : e.message);
+    } finally { ocupado(btn, false); }
+  };
+  $('btnCorAcepto').addEventListener('click', () => responderCorr('ACEPTA', $('btnCorAcepto')));
+  $('btnCorRechazo').addEventListener('click', () => { $('corRechazo').classList.remove('oculto'); $('btnCorRechazo').classList.add('oculto'); $('corTxt').focus(); });
+  $('btnCorEnviar').addEventListener('click', () => {
+    if ($('corTxt').value.trim().length < 5) { err('Escribe por qué no estás de acuerdo.'); return; }
+    responderCorr('RECHAZA', $('btnCorEnviar'));
+  });
+  $('btnCorLuego').addEventListener('click', reiniciar);
 
   const mostrarSemana = s => {
     $('semSub').textContent = 'Del ' + diaCorto(s.semana) + ' al ' + diaCorto(s.hasta) +
@@ -314,7 +358,10 @@
     } finally { ocupado(btn, false); }
   };
 
-  $('btnSemana').addEventListener('click', () => { if (st.semana) mostrarSemana(st.semana); });
+  $('btnSemana').addEventListener('click', () => {
+    if (st.corrs && st.corrs.length) mostrarCorreccion(st.corrs[0]);
+    else if (st.semana) mostrarSemana(st.semana);
+  });
   $('btnAcepto').addEventListener('click', () => responder('ACEPTA', $('btnAcepto')));
   $('btnObjeto').addEventListener('click', () => { $('objecion').classList.remove('oculto'); $('btnObjeto').classList.add('oculto'); $('objTxt').focus(); });
   $('btnEnviarObj').addEventListener('click', () => {
